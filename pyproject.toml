@@ -9,4 +9,5 @@ dependencies = [
     "pandas>=2.3.3",
     "pdfkit>=1.0.0",
     "streamlit>=1.50.0",
+    "streamlit-scroll-navigation>=1.2.1",
 ]

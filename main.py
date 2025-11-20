@@ -3,12 +3,38 @@ import pandas as pd
 import json
 from availability_engine import *
 import pdfkit
+from streamlit_scroll_navigation import scroll_navbar  # Import the navigation component
 
 # Load configuration
 config = json.load(open("default_config.json"))
 
+# Extract section names for navigation
+anchor_ids = [section["name"] for section in config["sections"] if section["enabled"]]
+
 # Sidebar checkbox for hiding rules (only one needed for the whole app)
 use_hide_db = st.sidebar.checkbox("Enable hiding rules", value=True, key="global_hide_rules")
+
+# Add the scroll navigation to the sidebar
+with st.sidebar:
+    st.subheader("Navigation")
+    
+    # Apply CSS to scale the navigation component
+    st.markdown("""
+    <style>
+    iframe[title="streamlit_scroll_navigation.scroll_navbar"] {
+        transform: scale(1);
+
+    }
+    </style>
+    """, unsafe_allow_html=True)
+    
+    scroll_navbar(
+        anchor_ids=anchor_ids,
+        key="sidebar_nav",
+        orientation="vertical",
+        auto_update_anchor=True
+    )
+
 
 # Load raw data (without global exclusions) - This is the base dataset
 raw_orders, raw_stock = load_and_validate_data(
@@ -62,7 +88,6 @@ function_map_raw = {
 
 def show_results(result, section_id, so_col="SO/SIC"):
     if isinstance(result, str) and result.strip().lower().startswith("<html>"):
-        st.subheader("Orders with STODlv Report")
         st.components.v1.html(result, height=600, scrolling=True)
         
         try:
@@ -106,13 +131,12 @@ def show_results(result, section_id, so_col="SO/SIC"):
 # Main dashboard loop
 for section in config["sections"]:
     if section["enabled"]:
-        st.header(f"- {section['name']}")
+        # Create an anchor point for this section
+        st.subheader(f"- {section['name']}", anchor=section['name'])
         
         # --- UI Controls for Specific Sections ---
         if section["function"] == "get_urgent_orders":
             col1, col2 = st.columns([3, 1])
-            with col1:
-                st.subheader(f"{section['name']}")
             with col2:
                 # Add days_ahead input for urgent orders
                 current_days_ahead = section["params"].get("days_ahead", 4)
@@ -126,8 +150,6 @@ for section in config["sections"]:
         
         elif section["function"] == "get_so_by_stodlv":
             col1, col2 = st.columns([3, 1])
-            with col1:
-                st.subheader(f"{section['name']}")
             with col2:
                 current_stodlv_values = section["params"].get("stodlv_values", [])
                 with st.expander("Edit STODlv Values", expanded=True):
@@ -144,8 +166,6 @@ for section in config["sections"]:
 
         elif section["function"] == "get_orders_with_stodlv_report":
             col1, col2 = st.columns([3, 1])
-            with col1:
-                st.subheader(f"{section['name']}")
             with col2:
                 # Get unique sites from the raw orders data
                 available_sites = sorted(raw_orders[section["params"]["site_col"]].unique())
