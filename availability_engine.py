@@ -330,7 +330,9 @@ def get_orders_with_stodlv_report(
     customer_col: str = "Customer",
     article_desc_col: str = "ArticleDesc",
     site_col: str = "SlsOffice",
-    output_format: str = "html"
+    output_format: str = "html",
+    start_date: Optional[date] = None,
+    end_date: Optional[date] = None
 ) -> Union[pd.DataFrame, str]:
     """
     Returns a DataFrame or HTML string with order details and a note column for SOs with multiple STODlv values.
@@ -344,13 +346,37 @@ def get_orders_with_stodlv_report(
         raise ValueError(f"Missing required columns: {missing_cols}")
     
     df = orders.copy()
+    
+    # Apply site filter if provided
     if sites is not None:
         df = df[df[site_col].isin(sites)]
     
+    # Apply date range filter if provided
+    if start_date is not None or end_date is not None:
+        # Ensure the date column is datetime
+        if not pd.api.types.is_datetime64_any_dtype(df[req_date_col]):
+            df[req_date_col] = parse_delivery_date(df[req_date_col], req_date_col)
+        
+        # Create date filter mask
+        date_mask = pd.Series([True] * len(df), index=df.index)
+        if start_date is not None:
+            date_mask &= (df[req_date_col].dt.date >= start_date)
+        if end_date is not None:
+            date_mask &= (df[req_date_col].dt.date <= end_date)
+        
+        df = df[date_mask].copy()
+    
     # Identify SOs with multiple STODlv values
-    so_stodlv_counts = df.groupby(so_col)[stodlv_col].nunique().reset_index(name="UniqueSTODlvCount")
-    so_has_multiple = so_stodlv_counts.set_index(so_col)["UniqueSTODlvCount"] > 1
-    df["HasMultipleSTODlv"] = df[so_col].map(so_has_multiple).fillna(False)
+    if not df.empty:
+        so_stodlv_counts = df.groupby(so_col)[stodlv_col].nunique().reset_index(name="UniqueSTODlvCount")
+        so_has_multiple = so_stodlv_counts.set_index(so_col)["UniqueSTODlvCount"] > 1
+        df["HasMultipleSTODlv"] = df[so_col].map(so_has_multiple).fillna(False)
+    else:
+        # If df is empty after filtering, return an empty result
+        result_df = pd.DataFrame(columns=["Req.DlvDt", "SO/SIC", "ArticleDesc", "Article", "Qty", "Unit", "Customer", "Note"])
+        if output_format == "html":
+            return result_df.to_html(index=False)
+        return result_df
     
     # Create result DataFrame
     result_df = df[[req_date_col, so_col, article_desc_col, article_col, qty_col, unit_col, customer_col]].copy()

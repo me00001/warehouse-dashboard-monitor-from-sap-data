@@ -1,3 +1,4 @@
+# main.py
 import streamlit as st
 import pandas as pd
 import json
@@ -82,8 +83,15 @@ function_map_filtered = {
 }
 
 # Function mapping - Use raw data for reports that need all data
+def get_orders_with_stodlv_report_func(params):
+    # Create dataset with only canceled orders excluded
+    raw_orders_filtered = raw_orders.copy()
+    if 'HideReason' in raw_orders.columns:
+        raw_orders_filtered = raw_orders_filtered[raw_orders_filtered['HideReason'] != 'Canceled.'].copy()
+    return get_orders_with_stodlv_report(raw_orders_filtered, **params)
+
 function_map_raw = {
-    "get_orders_with_stodlv_report": lambda params: get_orders_with_stodlv_report(raw_orders, **params),
+    "get_orders_with_stodlv_report": get_orders_with_stodlv_report_func,
 }
 
 def show_results(result, section_id, so_col="SO/SIC"):
@@ -180,6 +188,32 @@ for section in config["sections"]:
                 )
                 # Update the section's sites parameter
                 section["params"]["sites"] = selected_sites
+                
+                # Add date range input
+                # Determine default dates from config or use a reasonable default
+                default_start = section["params"].get("start_date", pd.Timestamp.today().date() - pd.Timedelta(days=30))
+                default_end = section["params"].get("end_date", pd.Timestamp.today().date() + pd.Timedelta(days=30))
+                
+                # Ensure defaults are date objects
+                if isinstance(default_start, str):
+                    default_start = pd.to_datetime(default_start).date()
+                if isinstance(default_end, str):
+                    default_end = pd.to_datetime(default_end).date()
+                    
+                date_range = st.date_input(
+                    "Select Date Range",
+                    value=(default_start, default_end),
+                    key=f"date_range_{section['id']}",
+                    format="MM/DD/YYYY"
+                )
+                
+                # Update the section's date parameters
+                if len(date_range) == 2:
+                    section["params"]["start_date"] = date_range[0]
+                    section["params"]["end_date"] = date_range[1]
+                elif len(date_range) == 1:
+                    section["params"]["start_date"] = date_range[0]
+                    section["params"]["end_date"] = date_range[0]  # Set end to same as start if only one date selected
 
 
         # --- Execute Function ---
