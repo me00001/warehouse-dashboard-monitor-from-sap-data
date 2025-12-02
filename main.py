@@ -94,6 +94,87 @@ function_map_raw = {
     "get_orders_with_stodlv_report": get_orders_with_stodlv_report_func,
 }
 
+def apply_color_palette(df, so_col="SO/SIC", customer_col="Customer", stodlvst_col="STODlvSt", status_col="Status"):
+    """Apply color palette to SO, Customer, STODlvSt, and Status columns in the dataframe."""
+    if df.empty:
+        return df
+    
+    # Create a copy to avoid modifying the original dataframe
+    df_copy = df.copy()
+    
+    # Format values based on their data type
+    for col in df_copy.columns:
+        if pd.api.types.is_datetime64_any_dtype(df_copy[col]):
+            # Format datetime columns to MM-DD-YYYY format
+            df_copy[col] = df_copy[col].dt.strftime('%m-%d-%Y')
+        elif pd.api.types.is_numeric_dtype(df_copy[col]):
+            # Format numeric values to avoid unnecessary decimals
+            df_copy[col] = df_copy[col].apply(
+                lambda x: f"{x:.2f}" if pd.notna(x) and isinstance(x, float) and x % 1 != 0 else 
+                         f"{int(x)}" if pd.notna(x) and isinstance(x, (int, float)) and x % 1 == 0 else x
+            )
+    
+    # Define color palette
+    color_palette = ["#FF6B6B", "#4ECDC4", "#45B7D1", "#96CEB4", "#FFEAA7", "#DDA0DD",
+                     "#98D8C8", "#F7DC6F", "#BB8FCE", "#85C1E9", "#F8C471", "#82E0AA"]
+    
+    # Apply colors to SO column if it exists
+    if so_col in df_copy.columns:
+        unique_sos = sorted(df_copy[so_col].unique(), key=lambda x: str(x))
+        so_to_color = {str(so): color_palette[i % len(color_palette)] for i, so in enumerate(unique_sos)}
+        
+        def color_so_cell(val):
+            return f'background-color: {so_to_color.get(str(val), "#FFFFFF")};'
+    
+    # Apply colors to Customer column if it exists
+    if customer_col in df_copy.columns:
+        unique_customers = sorted(df_copy[customer_col].unique(), key=lambda x: str(x))
+        customer_to_color = {str(cust): color_palette[i % len(color_palette)] for i, cust in enumerate(unique_customers)}
+        
+        def color_customer_cell(val):
+            return f'background-color: {customer_to_color.get(str(val), "#FFFFFF")};'
+    
+    # Apply colors to STODlvSt column if it exists
+    if stodlvst_col in df_copy.columns:
+        unique_stodlvsts = sorted(df_copy[stodlvst_col].unique(), key=lambda x: str(x))
+        stodlvst_to_color = {str(stodlvst): color_palette[i % len(color_palette)] for i, stodlvst in enumerate(unique_stodlvsts)}
+        
+        def color_stodlvst_cell(val):
+            return f'background-color: {stodlvst_to_color.get(str(val), "#FFFFFF")};'
+    
+    # Apply colors to Status column if it exists
+    if status_col in df_copy.columns:
+        unique_statuses = sorted(df_copy[status_col].unique(), key=lambda x: str(x))
+        status_to_color = {str(status): color_palette[i % len(color_palette)] for i, status in enumerate(unique_statuses)}
+        
+        def color_status_cell(val):
+            return f'background-color: {status_to_color.get(str(val), "#FFFFFF")};'
+    
+    # Apply styling
+    try:
+        styled_df = df_copy.style
+        if so_col in df_copy.columns:
+            styled_df = styled_df.map(color_so_cell, subset=[so_col])
+        if customer_col in df_copy.columns:
+            styled_df = styled_df.map(color_customer_cell, subset=[customer_col])
+        if stodlvst_col in df_copy.columns:
+            styled_df = styled_df.map(color_stodlvst_cell, subset=[stodlvst_col])
+        if status_col in df_copy.columns:
+            styled_df = styled_df.map(color_status_cell, subset=[status_col])
+    except AttributeError:
+        # Fallback for older pandas versions
+        styled_df = df_copy.style
+        if so_col in df_copy.columns:
+            styled_df = styled_df.applymap(color_so_cell, subset=[so_col])
+        if customer_col in df_copy.columns:
+            styled_df = styled_df.applymap(color_customer_cell, subset=[customer_col])
+        if stodlvst_col in df_copy.columns:
+            styled_df = styled_df.applymap(color_stodlvst_cell, subset=[stodlvst_col])
+        if status_col in df_copy.columns:
+            styled_df = styled_df.applymap(color_status_cell, subset=[status_col])
+    
+    return styled_df
+
 def show_results(result, section_id, so_col="SO/SIC"):
     if isinstance(result, str) and result.strip().lower().startswith("<html>"):
         st.components.v1.html(result, height=600, scrolling=True)
@@ -120,21 +201,30 @@ def show_results(result, section_id, so_col="SO/SIC"):
         for key, df in result.items():
             if not df.empty:
                 st.subheader(f"**{key.title()}**")
-                st.dataframe(df.drop(columns=["index"], errors="ignore"))
+                
+                # Apply color palette to the dataframe
+                styled_df = apply_color_palette(df, so_col=so_col)
+                st.dataframe(styled_df, use_container_width=True)
+                
                 if so_col in df.columns:
                     sos = df[so_col].unique()
                     unique_count = len(sos)
                     if st.button(f"📋 Show SOs ({unique_count})", key=f"show_{section_id}_{key}"):
                         sos_df = pd.DataFrame({so_col: sos})
-                        st.dataframe(sos_df, use_container_width=True)
+                        sos_styled = apply_color_palette(sos_df, so_col=so_col)
+                        st.dataframe(sos_styled, use_container_width=True)
     else:
-        st.dataframe(result.drop(columns=["index"], errors="ignore"))
+        # Apply color palette to the dataframe
+        styled_df = apply_color_palette(result, so_col=so_col)
+        st.dataframe(styled_df, use_container_width=True)
+        
         if so_col in result.columns:
             sos = result[so_col].unique()
             unique_count = len(sos)
             if st.button(f"📋 Show SOs ({unique_count})", key=f"show_{section_id}"):
                 sos_df = pd.DataFrame({so_col: sos})
-                st.dataframe(sos_df, use_container_width=True)
+                sos_styled = apply_color_palette(sos_df, so_col=so_col)
+                st.dataframe(sos_styled, use_container_width=True)
 
 # Main dashboard loop
 for section in config["sections"]:
