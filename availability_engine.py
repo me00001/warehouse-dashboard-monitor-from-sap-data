@@ -133,11 +133,30 @@ def get_available_orders(
     stock_agg = usable_stock.groupby(stock_article_col, as_index=False)[stock_available_col].sum()
     stock_agg.rename(columns={stock_available_col: "Total Available Stock"}, inplace=True)
 
+    # Normalize both join columns to consistent string format
+    def normalize_key(val):
+        if pd.isna(val):
+            return ""
+        # Convert to numeric first to handle both string and numeric representations
+        try:
+            num_val = pd.to_numeric(val)
+            # If it's an integer-like float, convert to int then string
+            if pd.notna(num_val) and num_val == int(num_val):
+                return str(int(num_val))
+            else:
+                return str(num_val)
+        except (ValueError, TypeError):
+            # If conversion fails, clean the string
+            return str(val).strip()
+
+    orders_filtered[order_article_col] = orders_filtered[order_article_col].apply(normalize_key)
+    stock_agg[stock_article_col] = stock_agg[stock_article_col].apply(normalize_key)
+
     # Merge
     orders_with_stock = orders_filtered.merge(stock_agg, left_on=order_article_col, right_on=stock_article_col, how="left")
     orders_with_stock["Total Available Stock"] = orders_with_stock["Total Available Stock"].fillna(0)
 
-    # Allocation: ROW-BY-ROW
+    # Rest of function remains unchanged...
     def allocate_with_consumption(group):
         group = group.sort_values(order_date_col, kind="stable").copy()
         total_avail = group["Total Available Stock"].iloc[0]
@@ -158,7 +177,6 @@ def get_available_orders(
 
     result = orders_with_stock.groupby(order_article_col, group_keys=False).apply(allocate_with_consumption).reset_index(drop=True)
 
-    # SO Readiness
     so_readiness = result.groupby(order_sosic_col)["Availability"].apply(
         lambda x: "✅ Ready" if (x == "✅ Available").all()
         else "❌ Unavailable" if (x == "❌ Unavailable").all()
