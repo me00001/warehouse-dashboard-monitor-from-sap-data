@@ -106,7 +106,8 @@
         "unit_col": "Unit",
         "customer_col": "Customer",
         "article_desc_col": "ArticleDesc",
-        "site_col": "SlsOffice"
+        "site_col": "SlsOffice",
+        "sales_group_col": "SlsGrp"
       },
       "enabled": true
     }

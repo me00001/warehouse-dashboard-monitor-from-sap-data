@@ -348,6 +348,7 @@ def get_orders_with_stodlv_report(
     customer_col: str = "Customer",
     article_desc_col: str = "ArticleDesc",
     site_col: str = "SlsOffice",
+    sales_group_col: str = "SlsGrp",  # Add this new parameter
     output_format: str = "html",
     start_date: Optional[date] = None,
     end_date: Optional[date] = None
@@ -358,7 +359,7 @@ def get_orders_with_stodlv_report(
     Expects raw, unfiltered orders data as input.
     Formats dates to MM-DD, Qty to 2 decimal places, applies colors to SO and Customer cells.
     """
-    required_cols = [so_col, stodlv_col, req_date_col, article_col, qty_col, unit_col, customer_col, article_desc_col, site_col]
+    required_cols = [so_col, stodlv_col, req_date_col, article_col, qty_col, unit_col, customer_col, article_desc_col, site_col, sales_group_col]
     missing_cols = [col for col in required_cols if col not in orders.columns]
     if missing_cols:
         raise ValueError(f"Missing required columns: {missing_cols}")
@@ -391,16 +392,16 @@ def get_orders_with_stodlv_report(
         df["HasMultipleSTODlv"] = df[so_col].map(so_has_multiple).fillna(False)
     else:
         # If df is empty after filtering, return an empty result
-        result_df = pd.DataFrame(columns=["Req.DlvDt", "SO/SIC", "ArticleDesc", "Article", "Qty", "Unit", "Customer", "Note"])
+        result_df = pd.DataFrame(columns=["Req.DlvDt", "SO/SIC", "SlsGrp", "ArticleDesc", "Article", "Qty", "Unit", "Customer", "Note"])
         if output_format == "html":
             return result_df.to_html(index=False)
         return result_df
-    
+
     # Create result DataFrame
-    result_df = df[[req_date_col, so_col, article_desc_col, article_col, qty_col, unit_col, customer_col]].copy()
+    result_df = df[[req_date_col, so_col, sales_group_col, article_desc_col, article_col, qty_col, unit_col, customer_col]].copy()
     result_df["Note"] = df["HasMultipleSTODlv"].apply(lambda x: "Multiple OBs" if x else "")
-    result_df.columns = ["Req.DlvDt", "SO/SIC", "ArticleDesc", "Article", "Qty", "Unit", "Customer", "Note"]
-    
+    result_df.columns = ["Req.DlvDt", "SO/SIC", "SlsGrp", "ArticleDesc", "Article", "Qty", "Unit", "Customer", "Note"]
+
     # Format date and quantity
     if pd.api.types.is_datetime64_any_dtype(result_df["Req.DlvDt"]):
         result_df["Req.DlvDt"] = result_df["Req.DlvDt"].dt.strftime("%m-%d")
@@ -409,12 +410,14 @@ def get_orders_with_stodlv_report(
             lambda x: x[-5:] if isinstance(x, str) and len(x) >= 5 and x[4] == '-' else x
         )
     result_df["Qty"] = result_df["Qty"].apply(lambda x: f"{x:.2f}" if pd.notna(x) else x)
-    
-    # Sort by SO/SIC (numerically, descending) and then by Article
+
+    # Sort by SO/SIC (numerically, descending), then by SlsGrp, and then by Article
+    # Add SlsGrp to sorting if desired, otherwise keep the original sort
+    # For example, sort by SO/SIC descending, then SlsGrp ascending, then Article ascending
     result_df["SO/SIC Numeric"] = pd.to_numeric(result_df["SO/SIC"], errors='coerce')
-    result_df.sort_values(["SO/SIC Numeric", "Article"], ascending=[False, True], inplace=True)
+    result_df.sort_values(["SO/SIC Numeric", "SlsGrp", "Article"], ascending=[False, True, True], inplace=True)
     result_df.drop(columns=["SO/SIC Numeric"], inplace=True)
-    
+
     if output_format == "html":
         # Define color palette
         color_palette = ["#FF6B6B", "#4ECDC4", "#45B7D1", "#96CEB4", "#FFEAA7", "#DDA0DD",
@@ -426,49 +429,59 @@ def get_orders_with_stodlv_report(
         
         unique_customers_sorted = sorted(result_df["Customer"].unique(), key=lambda x: int(x) if str(x).isdigit() else 0, reverse=True)
         customer_to_color = {str(cust): color_palette[i % len(color_palette)] for i, cust in enumerate(unique_customers_sorted)}
-        
-        # Apply styling
+
+        # NEW: Create color mapping for Sales Group
+        unique_slsgrp_sorted = sorted(result_df["SlsGrp"].unique(), key=lambda x: str(x)) # Sort alphabetically or numerically as needed
+        slsgrp_to_color = {str(grp): color_palette[i % len(color_palette)] for i, grp in enumerate(unique_slsgrp_sorted)}
+
+        # Apply styling functions
         def color_so_cell(val):
             return f'background-color: {so_to_color.get(str(val), "#FFFFFF")};'
         
         def color_customer_cell(val):
             return f'background-color: {customer_to_color.get(str(val), "#FFFFFF")};'
-        
+
+        # NEW: Define styling function for Sales Group
+        def color_slsgrp_cell(val):
+            return f'background-color: {slsgrp_to_color.get(str(val), "#FFFFFF")};'
+
         try:
-            styled_df = result_df.style.map(color_so_cell, subset=['SO/SIC']).map(color_customer_cell, subset=['Customer'])
+            # Apply styles to the appropriate columns
+            styled_df = result_df.style.map(color_so_cell, subset=['SO/SIC']).map(color_customer_cell, subset=['Customer']).map(color_slsgrp_cell, subset=["SlsGrp"])
         except AttributeError:
-            styled_df = result_df.style.applymap(color_so_cell, subset=['SO/SIC']).applymap(color_customer_cell, subset=['Customer'])
-        
+            # Fallback for older pandas versions
+            styled_df = result_df.style.applymap(color_so_cell, subset=['SO/SIC']).applymap(color_customer_cell, subset=['Customer']).applymap(color_slsgrp_cell, subset=["SlsGrp"])
+
         html_string = styled_df.to_html(escape=False, index=False)
         return f"""
-        <html>
-        <head>
-            <style>
-                body {{ font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }}
-                table {{ 
-                    border-collapse: collapse; 
-                    width: 100%; 
-                    font-size: 14px;
-                    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-                }}
-                th, td {{ 
-                    border: 1px solid #ddd; 
-                    padding: 10px; 
-                    text-align: left; 
-                    font-family: inherit;
-                }}
-                th {{ 
-                    background-color: #f2f2f2; 
-                    font-weight: bold;
-                    font-size: 15px;
-                }}
-                tr:nth-child(even) {{ background-color: #f9f9f9; }}
-            </style>
-        </head>
-        <body>
-            {html_string}
-        </body>
-        </html>
-        """
-    
+<html>
+<head>
+    <style>
+       body {{ font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }}
+       table {{
+           border-collapse: collapse;
+           width: 100%;
+           font-size: 14px;
+           font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+       }}
+       th, td {{
+           border: 1px solid #ddd;
+           padding: 10px;
+           text-align: left;
+           font-family: inherit;
+       }}
+       th {{
+           background-color: #f2f2f2;
+           font-weight: bold;
+           font-size: 15px;
+       }}
+       tr:nth-child(even) {{ background-color: #f9f9f9; }}
+    </style>
+</head>
+<body>
+   {html_string}
+</body>
+</html>
+"""
+
     return result_df
