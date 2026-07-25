@@ -1,68 +1,43 @@
-# Warehouse Dashboard Monitor
+# Warehouse Dashboard
 
-A Streamlit-based application designed to automate daily warehouse management tasks by streamlining order processing, inventory allocation, and status reporting. It eliminates manual data analysis and report generation, reducing human error while providing real-time visibility into warehouse operations. The tool enables warehouse staff to quickly identify available orders, urgent deliveries, and inventory shortages with configurable sections and data filtering capabilities.
+A lightweight, offline-first warehouse management dashboard built with Python and Flask. It processes SAP exports locally to provide real-time stock intelligence, order tracking, and professional reporting without relying on external CDNs or cloud services.
+
+## Tech Stack
+- **Backend:** Python 3, Flask, Pandas
+- **PDF Generation:** pdfkit (wkhtmltopdf)
+- **Package Management:** uv
+- **Frontend:** Vanilla HTML/CSS/JS (No frameworks, no CDNs)
 
 ## Prerequisites
-
-- Python 3.8+
+- Python 3.10+
 - [uv](https://github.com/astral-sh/uv) package manager
-- [wkhtmltopdf](https://wkhtmltopdf.org/) for PDF generation
+- [wkhtmltopdf](https://wkhtmltopdf.org/) installed and added to system PATH
 
-## Installation
-
-```sh
-# Install wkhtmltopdf
-scoop install main/wkhtmltopdf #Windows
-
-# Create virtual environment and run
-uv venv
-uv run streamlit run main.py
-```
+## Usage
+1. Place your Excel/ODS files in the `data/` folder.
+2. Start the server:
+   ```bash
+   uv run app.py
+   ```
+3. Open `http://127.0.0.1:5000` in your browser.
 
 ## Project Structure
 
+```text
+warehouse-dashboard/
+├── app.py              # Flask server, data processing, PDF generation
+├── protocol.txt        # Development protocols and logic rules
+├── data/               # Source files (git-ignored)
+│   ├── sales_orders.XLSX
+│   ├── lx02.XLSX
+│   └── database.ods
+├── templates/
+│   └── index.html      # Dashboard UI with embedded JS
+├── static/
+│   └── style.css       # Styling and grid selection CSS
+├── pyproject.toml      # uv project configuration
+└── README.md
 ```
-├── main.py                     # Streamlit UI application
-├── availability_engine.py      # Core logic (pure Python, no UI)
-├── test_availability_engine.py # Tests for the core logic
-├── sales_orders.XLSX           # Export from SAP $ZSDRT1258 
-├── lx02.XLSX                   # Export from SAP $lx02
-├── database.XLSX               # (optional) Hiding rules database
-└── default_config.json         # Configuration file
-```
 
-## Configuration
-
-The application uses `default_config.json` for all settings:
-
-- **File paths**: Define input Excel files
-- **Column mappings**: Map to your data structure
-- **Global exclusions**: Status values to exclude from processing
-- **Sections**: Define dashboard sections with parameters
-- **Load parameters**: Column names for various operations
-
-## Usage
-
-1. Place your SAP exports in the root directory as `sales_orders.XLSX` and `lx02.XLSX`
-2. Adjust column mappings in `default_config.json` if needed
-3. Run the application with the installation commands
-4. Use the sidebar checkbox to enable/disable hiding rules
-5. Configure section-specific parameters directly in the UI
-6. Download reports as PDF when available
-
-## Customization
-
-Modify `default_config.json` to:
-- Add/remove dashboard sections
-- Change column mappings
-- Adjust default parameters
-- Update excluded status values
-- Modify site configurations
-
-## Dependencies
-
-- pandas
-- numpy
-- streamlit
-- openpyxl
-- pdfkit
+## License
+Version 3 of the GNU General Public License.

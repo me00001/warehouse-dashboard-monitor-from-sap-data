@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Warehouse Dashboard</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    <!-- Hidden helper for Windows/Linux Copy compatibility -->
+    <textarea id="clipboard-helper" style="position:absolute; left:-9999px;"></textarea>
+
+    <!-- Custom Context Menu -->
+    <div id="context-menu">
+        <div class="menu-item" onclick="selectAllVisible()">Select All Visible</div>
+    </div>
+
+    <div class="container">
+        <h1>Warehouse Dashboard <small>({{ timestamp }})</small></h1>
+        
+        <!-- 1. Lookup Section -->
+        <div class="section">
+            <h2>🔍 SO by STODlv (OB Number)</h2>
+            <textarea id="ob-lookup" rows="3" placeholder="Paste OBs here (one per line)..." oninput="liveLookup(this.value)" style="width: 100%; padding: 8px; border: 1px solid #ccc; border-radius: 4px; font-family: monospace;"></textarea>
+            <table id="table-lookup">
+                <thead><tr><th>Order</th><th>OB</th><th>Article</th><th>Qty</th></tr></thead>
+                <tbody id="lookup-body"></tbody>
+            </table>
+        </div>
+
+        <!-- 2. Available Orders (Site 1601) -->
+        <div class="section">
+            <h2>📦 Available Orders (Site 1601)</h2>
+            <input type="text" class="filter-input" placeholder="Filter..." onkeyup="filterTable('table-available', this.value)">
+            <table id="table-available">
+                <thead><tr><th>Order</th><th>Article</th><th>Qty</th><th>Status</th><th>Note</th><th>Delivery Date</th></tr></thead>
+                <tbody>
+                {% for row in available %}
+                    <tr>
+                        <td>{{ row['SO/SIC'] }}</td><td>{{ row['Article'] }}</td><td>{{ row['Req.Qty'] }}</td>
+                        <td class="{{ 'status-ok' if 'Available' in row['Status'] else 'status-bad' }}">{{ row['Status'] }}</td>
+                        <td class="note">{{ row['Note'] }}</td><td>{{ row['Req.DlvDt'] }}</td>
+                    </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+
+        <!-- 3. Urgent Orders -->
+        <div class="section">
+            <h2>🚨 Urgent Orders</h2>
+            <div style="display: flex; gap: 10px; align-items: center; margin-bottom: 10px;">
+                <label>Show orders due within:</label>
+                <input type="number" id="urgent-days-input" value="{{ urgent_days }}" style="width: 60px; padding: 5px;">
+                <button onclick="updateUrgentTable()" style="padding: 5px 10px; font-size: 12px;">Update</button>
+            </div>
+            <input type="text" class="filter-input" placeholder="Filter..." onkeyup="filterTable('table-urgent', this.value)">
+            <table id="table-urgent">
+                <thead><tr><th>Order</th><th>Delivery Date</th><th>Customer</th><th>Article</th><th>Status</th></tr></thead>
+                <tbody id="urgent-tbody">
+                {% for row in urgent %}
+                    <tr>
+                        <td>{{ row['SO/SIC'] }}</td><td>{{ row['Req.DlvDt'] }}</td><td>{{ row['Customer'] }}</td>
+                        <td>{{ row['Article'] }}</td><td>{{ row['Status'] }}</td>
+                    </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+
+        <!-- 4. Y25 Orders (Sites 1504, 1509) -->
+        <div class="section">
+            <h2>📋 Y25 Orders (Sites 1504/1509)</h2>
+            <input type="text" class="filter-input" placeholder="Filter..." onkeyup="filterTable('table-y25', this.value)">
+            <table id="table-y25">
+                <thead><tr><th>Order</th><th>Type</th><th>Article</th><th>Qty</th><th>Site</th></tr></thead>
+                <tbody>
+                {% for row in y25 %}
+                    <tr>
+                        <td>{{ row['SO/SIC'] }}</td><td>{{ row['SlsGrp'] }}</td><td>{{ row['Article'] }}</td>
+                        <td>{{ row['OrderQty'] }}</td><td>{{ row['SlsOffice'] }}</td>
+                    </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+
+        <!-- 5. Y16 Conflicting OBs -->
+        <div class="section">
+            <h2>⚠️ Y16 Conflicting STODlv</h2>
+            <input type="text" class="filter-input" placeholder="Filter..." onkeyup="filterTable('table-y16', this.value)">
+            <table id="table-y16">
+                <thead><tr><th>Order</th><th>OB Number</th><th>Article</th></tr></thead>
+                <tbody>
+                {% for row in y16 %}
+                    <tr><td>{{ row['SO/SIC'] }}</td><td>{{ row['STODlv'] }}</td><td>{{ row['Article'] }}</td></tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+
+        <!-- PDF Generation Form -->
+        <div class="section">
+            <h2>🖨️ Generate PDF Report</h2>
+            <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+                <input type="date" id="pdf-start" value="2026-07-02">
+                <input type="date" id="pdf-end" value="2026-07-16">
+                
+                <select id="pdf-site">
+                    <option value="all">All Sites</option>
+                    <option value="1601">Site 1601</option>
+                    <option value="1504">Site 1504</option>
+                    <option value="1509">Site 1509</option>
+                </select>
+                
+                <button onclick="generatePdf()">Generate PDF</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // --- Global Variables ---
+        let currentTableId = null;
+        let isSelecting = false;
+        let startCell = null;
+        let selectedCells = new Set();
+        const contextMenu = document.getElementById('context-menu');
+
+        // 1. Filtering Logic
+        function filterTable(tableId, query) {
+            const table = document.getElementById(tableId);
+            const tr = table.getElementsByTagName("tr");
+            const lowerQuery = query.toLowerCase();
+            for (let i = 1; i < tr.length; i++) {
+                let visible = false;
+                const td = tr[i].getElementsByTagName("td");
+                for (let j = 0; j < td.length; j++) {
+                    if (td[j].innerText.toLowerCase().indexOf(lowerQuery) > -1) { visible = true; break; }
+                }
+                tr[i].style.display = visible ? "" : "none";
+            }
+        }
+
+        // 2. Live Lookup Logic (Multi-line/Excel Paste)
+        function liveLookup(val) {
+            if (!val || val.trim() === '') { 
+                document.getElementById('lookup-body').innerHTML = ''; 
+                return; 
+            }
+            
+            // Split by newline or comma to handle Excel pastes
+            const obs = val.split(/[\n,]+/).map(s => s.trim()).filter(s => s !== '');
+            
+            // Join them with a comma for the URL parameter
+            const queryString = obs.join(',');
+
+            fetch(`/lookup?ob=${encodeURIComponent(queryString)}`)
+                .then(r => r.json())
+                .then(data => {
+                    const tbody = document.getElementById('lookup-body');
+                    tbody.innerHTML = data.map(r => `<tr><td>${r['SO/SIC']}</td><td>${r['STODlv']}</td><td>${r['Article']}</td><td>${r['OrderQty']}</td></tr>`).join('');
+                });
+        }
+
+        // 3. Update Urgent Table (AJAX)
+        function updateUrgentTable() {
+            const days = document.getElementById('urgent-days-input').value;
+            const tbody = document.getElementById('urgent-tbody');
+            tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;">Loading...</td></tr>';
+            fetch(`/get_urgent?days=${days}`)
+                .then(response => response.json())
+                .then(data => {
+                    if (data.length === 0) {
+                        tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;">No urgent orders found.</td></tr>';
+                        return;
+                    }
+                    
+                    // Map through data and format the date before creating HTML
+                    tbody.innerHTML = data.map(row => {
+                        // Fix: Take only the date part (before the space)
+                        let cleanDate = row['Req.DlvDt'];
+                        if (cleanDate && cleanDate.includes(' ')) {
+                            cleanDate = cleanDate.split(' ')[0];
+                        }
+                        
+                        return `
+                        <tr>
+                            <td>${row['SO/SIC']}</td>
+                            <td>${cleanDate}</td>
+                            <td>${row['Customer']}</td>
+                            <td>${row['Article']}</td>
+                            <td>${row['Status']}</td>
+                        </tr>
+                        `;
+                    }).join('');
+                })
+                .catch(error => console.error('Error:', error));
+        }
+
+        // 4. Grid Selection Logic
+        function clearSelection() {
+            selectedCells.forEach(cell => cell.classList.remove('grid-selected'));
+            selectedCells.clear();
+        }
+
+        function updateSelection(endCell) {
+            clearSelection();
+            if (!startCell || !endCell) return;
+            const table = startCell.closest('table');
+            const allRows = Array.from(table.querySelectorAll('tr'));
+            
+            const startRowIdx = allRows.indexOf(startCell.parentElement);
+            const endRowIdx = allRows.indexOf(endCell.parentElement);
+            const minRow = Math.min(startRowIdx, endRowIdx);
+            const maxRow = Math.max(startRowIdx, endRowIdx);
+            const minCol = Math.min(startCell.cellIndex, endCell.cellIndex);
+            const maxCol = Math.max(startCell.cellIndex, endCell.cellIndex);
+
+            for (let r = minRow; r <= maxRow; r++) {
+                if (allRows[r].style.display === 'none') continue;
+                const cells = allRows[r].children;
+                for (let c = minCol; c <= maxCol; c++) {
+                    if (cells[c]) {
+                        cells[c].classList.add('grid-selected');
+                        selectedCells.add(cells[c]);
+                    }
+                }
+            }
+        }
+
+        document.addEventListener('mousedown', e => {
+            const cell = e.target.closest('th, td');
+            if (cell) {
+                if (!selectedCells.has(cell)) {
+                    clearSelection();
+                    startCell = cell;
+                } else {
+                    startCell = cell;
+                }
+                isSelecting = true;
+                updateSelection(cell);
+            }
+        });
+
+        document.addEventListener('mouseover', e => {
+            if (isSelecting) { 
+                const cell = e.target.closest('th, td'); 
+                if (cell) updateSelection(cell); 
+            }
+        });
+        
+        document.addEventListener('mouseup', () => { isSelecting = false; });
+
+        // 5. Copy Logic (TSV for Excel) - Fixed for Windows/Linux
+        function getTsvFromSelection() {
+            if (selectedCells.size === 0) return "";
+            let tsv = "";
+            const rowsMap = new Map();
+            
+            selectedCells.forEach(cell => {
+                const row = cell.parentElement;
+                if (!rowsMap.has(row)) rowsMap.set(row, []);
+                rowsMap.get(row).push(cell);
+            });
+
+            const sortedRows = Array.from(rowsMap.keys()).sort((a, b) => a.rowIndex - b.rowIndex);
+            sortedRows.forEach(row => {
+                if (row.style.display === 'none') return;
+                const cellsInRow = rowsMap.get(row).sort((a, b) => a.cellIndex - b.cellIndex);
+                const rowValues = cellsInRow.map(cell => cell.innerText.replace(/[\n\r]+/g, ' ').trim());
+                tsv += rowValues.join('\t') + '\n';
+            });
+            return tsv;
+        }
+
+        function copyToClipboard(tsv) {
+            if (!tsv) return;
+            
+            // Method 1: Try modern API first
+            if (navigator.clipboard && window.isSecureContext) {
+                navigator.clipboard.writeText(tsv).catch(err => console.error('Modern copy failed', err));
+            } 
+            
+            // Method 2: Fallback for Windows/Localhost using execCommand
+            const helper = document.getElementById('clipboard-helper');
+            helper.value = tsv;
+            helper.select();
+            try {
+                document.execCommand('copy');
+            } catch (err) {
+                console.error('Fallback copy failed', err);
+            }
+        }
+
+        // Restore Ctrl+C
+        document.addEventListener('keydown', function(e) {
+            if ((e.ctrlKey || e.metaKey) && e.key === 'c') {
+                const tsv = getTsvFromSelection();
+                if (tsv) {
+                    e.preventDefault(); // Stop browser default copy
+                    copyToClipboard(tsv);
+                }
+            }
+        });
+
+        // 6. Context Menu Logic
+        contextMenu.addEventListener('mousedown', e => e.stopPropagation());
+        contextMenu.addEventListener('click', e => e.stopPropagation());
+
+        document.addEventListener('contextmenu', function(e) {
+            const cell = e.target.closest('th, td');
+            if (cell) {
+                e.preventDefault();
+                currentTableId = cell.closest('table').id;
+                
+                if (!selectedCells.has(cell)) {
+                    clearSelection();
+                    startCell = cell;
+                    updateSelection(cell);
+                }
+                
+                contextMenu.style.top = `${e.pageY}px`;
+                contextMenu.style.left = `${e.pageX}px`;
+                contextMenu.style.display = 'block';
+            } else {
+                hideContextMenu();
+            }
+        });
+
+        document.addEventListener('click', function(e) {
+            if (!e.target.closest('#context-menu')) {
+                hideContextMenu();
+            }
+        });
+
+        function hideContextMenu() {
+            contextMenu.style.display = 'none';
+        }
+
+        function selectAllVisible() {
+            if (!currentTableId) return;
+            clearSelection();
+            const table = document.getElementById(currentTableId);
+            const rows = table.querySelectorAll('tr');
+            
+            rows.forEach(row => {
+                if (row.style.display !== 'none') {
+                    const cells = row.querySelectorAll('th, td');
+                    cells.forEach(cell => {
+                        cell.classList.add('grid-selected');
+                        selectedCells.add(cell);
+                    });
+                }
+            });
+            hideContextMenu();
+        }
+
+        // 7. PDF Generation Helper
+        function generatePdf() {
+            const start = document.getElementById('pdf-start').value;
+            const end = document.getElementById('pdf-end').value;
+            const site = document.getElementById('pdf-site').value;
+            const url = `/pdf?start=${start}&end=${end}&site=${site}`;
+            window.open(url, '_blank');
+        }
+    </script>
+</body>
+</html>
